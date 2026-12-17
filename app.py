@@ -36,8 +36,10 @@ NAV_PAGES = [
 ]
 
 RISK_BADGE_COLORS = {
+    "NO DETECTED CONFLICT": ("#064E3B", "#34D399", "rgba(16, 185, 129, 0.35)"),
     "SAFE": ("#064E3B", "#34D399", "rgba(16, 185, 129, 0.35)"),
     "CAUTION": ("#451A03", "#FBBF24", "rgba(245, 158, 11, 0.40)"),
+    "HIGH RISK": ("#450A0A", "#F87171", "rgba(239, 68, 68, 0.45)"),
     "CRITICAL": ("#450A0A", "#F87171", "rgba(239, 68, 68, 0.45)"),
 }
 
@@ -201,6 +203,7 @@ def init_session_state() -> None:
         "time_window_ns": 30.0,
         "planned_excavation_m": 1.5,
         "safety_buffer_m": 0.5,
+        "horizontal_buffer_m": 0.5,
         "safety_assessment": None,
     }
     for key, value in defaults.items():
@@ -395,7 +398,7 @@ def render_home_page() -> None:
                 f"Shallowest recorded: {shallowest}",
             ),
             (
-                "Critical Dig Alerts",
+                "High Risk Dig Alerts",
                 str(stats["critical_alerts"]),
                 f"Caution zones logged: {stats['caution_alerts']}",
             ),
@@ -1203,55 +1206,81 @@ def render_mapping_page() -> None:
 
 
 def render_safety_page() -> None:
-    """Evaluate excavation risk zones and persist runs to SQLite via safety.py & database.py."""
+    """Evaluate excavation risk zones, highlight map conflicts, and require on-site verification."""
     render_page_header(
         "Stage 6 · Dig Clearance & Compliance",
-        "Excavation Safety Risk Assessment",
-        "Verify vertical clearances and horizontal dig envelopes before trenching or mechanical excavation.",
+        "Excavation Safety & Conflict Assessment",
+        "Define a proposed excavation area, compare against mapped utilities (HIGH RISK, CAUTION, or NO DETECTED CONFLICT), and inspect conflict highlights.",
     )
     utilities = st.session_state["utilities_with_depth"]
     if not utilities:
         st.warning("Compute utility depths in **Depth Estimation** before running safety checks.")
         return
 
+    st.warning(safety.ON_SITE_VERIFICATION_WARNING)
+
     scan_len = float(st.session_state["scan_length_m"])
     horiz_start = float(st.session_state.get("horizontal_start_m", 0.0))
     horiz_end = horiz_start + scan_len
-    ctrl, out = st.columns([0.9, 1.5], gap="large")
-    with ctrl:
-        st.subheader("Excavation Parameters")
-        planned_depth = st.number_input(
-            "Planned Excavation Depth (m)",
-            min_value=0.1,
-            max_value=10.0,
-            value=float(st.session_state["planned_excavation_m"]),
-            step=0.1,
-        )
-        buffer_m = st.number_input(
-            "Safety Buffer Margin (m)",
-            min_value=0.1,
-            max_value=3.0,
-            value=float(st.session_state["safety_buffer_m"]),
-            step=0.1,
-        )
-        x_range = st.slider(
-            "Horizontal Dig Corridor (m)",
-            min_value=horiz_start,
-            max_value=horiz_end,
-            value=(horiz_start, horiz_end),
-            step=0.5,
-        )
+    max_depth = max(3.0, max(float(u["depth_m"]) for u in utilities) + 0.8)
 
-        if st.button("Evaluate Excavation Safety", type="primary", width="stretch"):
-            st.session_state["planned_excavation_m"] = planned_depth
-            st.session_state["safety_buffer_m"] = buffer_m
-            result = safety.assess_excavation_safety(
-                utilities,
-                planned_depth_m=planned_depth,
-                buffer_m=buffer_m,
-                excavation_x_range=x_range,
+    ctrl, out = st.columns([0.95, 1.55], gap="large")
+    with ctrl:
+        st.subheader("Proposed Excavation Area")
+        exc_c1, exc_c2 = st.columns(2)
+        with exc_c1:
+            exc_start = st.number_input(
+                "Excavation Start X (m)",
+                min_value=horiz_start,
+                max_value=horiz_end,
+                value=horiz_start,
+                step=0.25,
             )
-            st.session_state["safety_assessment"] = result
+            planned_depth = st.number_input(
+                "Proposed Dig Depth (m)",
+                min_value=0.1,
+                max_value=10.0,
+                value=float(st.session_state["planned_excavation_m"]),
+                step=0.1,
+            )
+            horiz_buffer_m = st.number_input(
+                "Lateral Safety Buffer (m)",
+                min_value=0.0,
+                max_value=3.0,
+                value=float(st.session_state.get("horizontal_buffer_m", 0.5)),
+                step=0.1,
+            )
+        with exc_c2:
+            exc_end = st.number_input(
+                "Excavation End X (m)",
+                min_value=horiz_start,
+                max_value=horiz_end,
+                value=horiz_end,
+                step=0.25,
+            )
+            vert_buffer_m = st.number_input(
+                "Vertical Safety Buffer (m)",
+                min_value=0.0,
+                max_value=3.0,
+                value=float(st.session_state["safety_buffer_m"]),
+                step=0.1,
+            )
+
+        if st.button("Check Excavation Conflicts", type="primary", width="stretch"):
+            try:
+                result = safety.assess_excavation_safety(
+                    utilities,
+                    planned_depth_m=float(planned_depth),
+                    buffer_m=float(vert_buffer_m),
+                    horizontal_buffer_m=float(horiz_buffer_m),
+                    excavation_x_range=(float(exc_start), float(exc_end)),
+                )
+                st.session_state["planned_excavation_m"] = float(planned_depth)
+                st.session_state["safety_buffer_m"] = float(vert_buffer_m)
+                st.session_state["horizontal_buffer_m"] = float(horiz_buffer_m)
+                st.session_state["safety_assessment"] = result
+            except ValueError as exc:
+                st.error(f"Invalid excavation area input: {exc}")
 
         if st.session_state["safety_assessment"] is not None:
             if st.button("Save Inspection Run to History", width="stretch"):
@@ -1262,7 +1291,7 @@ def render_safety_page() -> None:
                     dielectric_constant=float(st.session_state["dielectric_constant"]),
                     scan_length_m=scan_len,
                     time_window_ns=float(st.session_state["time_window_ns"]),
-                    planned_excavation_m=planned_depth,
+                    planned_excavation_m=float(planned_depth),
                     utilities=utilities,
                     safety_assessment=st.session_state["safety_assessment"],
                 )
@@ -1271,22 +1300,42 @@ def render_safety_page() -> None:
     with out:
         assessment = st.session_state["safety_assessment"]
         if assessment:
+            overall = assessment["overall_risk"]
             st.markdown(
-                f"### Overall Status: {render_risk_badge(assessment['overall_risk'])}",
+                f"### Excavation Risk Status: {render_risk_badge(overall)}",
                 unsafe_allow_html=True,
             )
-            st.info(assessment["summary_message"])
+            if overall == safety.RISK_HIGH:
+                st.error(assessment["summary_message"])
+            elif overall == safety.RISK_CAUTION:
+                st.warning(assessment["summary_message"])
+            else:
+                st.success(assessment["summary_message"])
+
             render_stat_cards(
                 [
-                    ("Critical Conflicts", str(assessment["critical_count"]), "Immediate stop"),
-                    ("Caution Buffer", str(assessment["caution_count"]), "Hand potholing"),
-                    ("Safe Clearances", str(assessment["safe_count"]), "Below threshold"),
+                    ("High Risk", str(assessment["high_risk_count"]), "Direct conflict"),
+                    ("Caution", str(assessment["caution_count"]), "Inside safety buffer"),
+                    ("No Conflict", str(assessment["clear_count"]), "Outside hazard zone"),
                 ]
             )
+
+            conflict_fig = safety.create_conflict_highlight_map(
+                utilities=utilities,
+                assessment=assessment,
+                scan_length_m=scan_len,
+                horizontal_start_m=horiz_start,
+                max_depth_m=max(max_depth, float(assessment["planned_depth_m"]) + float(assessment["buffer_m"]) + 0.5),
+            )
+            st.plotly_chart(conflict_fig, width="stretch")
+
             eval_df = pd.DataFrame(assessment["evaluations"])
             st.dataframe(eval_df, width="stretch", hide_index=True)
         else:
-            st.info("Configure excavation bounds and click 'Evaluate Excavation Safety'.")
+            st.info(
+                "Enter your proposed excavation area coordinates and depth on the left, "
+                "then click **Check Excavation Conflicts**."
+            )
 
 
 def render_history_page() -> None:

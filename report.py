@@ -51,8 +51,9 @@ def generate_pdf_report(
         f"<b>Scan File:</b> {scan_info.get('scan_name', 'Simulated B-Scan')}",
         f"<b>Soil Preset / Permittivity:</b> {scan_info.get('soil_type', 'Moist Soil')} "
         f"(er = {scan_info.get('dielectric_constant', 9.0)})",
-        f"<b>Overall Excavation Risk:</b> {safety_assessment.get('overall_risk', 'SAFE')}",
+        f"<b>Overall Excavation Risk:</b> {safety_assessment.get('overall_risk', 'NO DETECTED CONFLICT')}",
         f"<b>Safety Summary:</b> {safety_assessment.get('summary_message', '')}",
+        f"<b>On-Site Verification Notice:</b> {safety_assessment.get('verification_warning', 'Professional on-site utility locating and physical verification are required before excavation.')}",
     ]
     for line in meta_lines:
         elements.append(Paragraph(line, styles["Normal"]))

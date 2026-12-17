@@ -129,7 +129,7 @@ def get_dashboard_stats(db_path: Path | str = DEFAULT_DB_PATH) -> dict[str, Any]
                 COUNT(*) AS total_scans,
                 COALESCE(SUM(utilities_count), 0) AS total_utilities,
                 COALESCE(AVG(NULLIF(avg_confidence, 0)), 0.0) AS mean_confidence,
-                SUM(CASE WHEN risk_level = 'CRITICAL' THEN 1 ELSE 0 END) AS critical_alerts,
+                SUM(CASE WHEN risk_level IN ('HIGH RISK', 'CRITICAL') THEN 1 ELSE 0 END) AS critical_alerts,
                 SUM(CASE WHEN risk_level = 'CAUTION' THEN 1 ELSE 0 END) AS caution_alerts,
                 MIN(min_depth_m) AS shallowest_utility_m
             FROM scans
