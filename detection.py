@@ -84,7 +84,9 @@ def _draw_detections(
     is_simulated: bool,
 ) -> np.ndarray:
     """Render color-coded bounding boxes, labels, confidence scores, and apex markers."""
-    annotated = image.copy()
+    annotated = (
+        cv2.cvtColor(image, cv2.COLOR_GRAY2RGB) if image.ndim == 2 else image.copy()
+    )
     height, width = annotated.shape[:2]
 
     if is_simulated:
@@ -196,7 +198,7 @@ def _simulate_demo_detections(
     conf_threshold: float,
 ) -> list[dict[str, Any]]:
     """Generate clearly labelled simulated demonstration detections when no YOLO weights exist."""
-    gray = cv2.cvtColor(image, cv2.COLOR_RGB2GRAY)
+    gray = image if image.ndim == 2 else cv2.cvtColor(image, cv2.COLOR_RGB2GRAY)
     height, width = gray.shape
 
     work = gray.astype(np.float32)

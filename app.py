@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import html
+import re
 from typing import Any
 
 import pandas as pd
@@ -421,11 +422,11 @@ def render_home_page() -> None:
         st.markdown(
             """
             1. **GPR Upload** — Upload radargram images (`.jpg`, `.jpeg`, `.png`), choose a sample scan, or generate synthetic B-scans.
-            2. **Image Processing** — Apply dewow filtering, background removal, time-varying gain, and CLAHE contrast.
-            3. **AI Detection** — Run Ultralytics YOLO weights (`models/*.pt`) or baseline hyperbola energy detection.
-            4. **Depth Estimation** — Convert two-way travel time and soil permittivity into metric depths.
-            5. **Underground Mapping** — Inspect interactive 2D cross-sections and 3D utility corridor models.
-            6. **Excavation Safety & Reports** — Validate dig depth clearances, log runs to SQLite, and export PDF/CSV reports.
+            2. **Image Processing** — Apply grayscale conversion, Gaussian blur, noise reduction, contrast enhancement, and resizing.
+            3. **AI Detection** — Run Ultralytics YOLO weights (`models/*.pt`) or clearly labelled simulated demonstration mode.
+            4. **Depth Estimation** — Convert two-way travel time and soil permittivity into metric depths and horizontal positions.
+            5. **Underground Mapping** — Inspect color-coded 2D cross-sections, continuous route links, and 3D corridor models.
+            6. **Excavation Safety & Reports** — Check proposed dig areas, log runs to SQLite, and export ReportLab PDF/CSV reports.
             """
         )
         c1, c2 = st.columns(2)
@@ -1543,10 +1544,11 @@ def render_reports_page() -> None:
                 st.error(f"Failed to build PDF report: {exc}")
 
         if st.session_state.get("latest_pdf_bytes"):
+            safe_site = re.sub(r"[^A-Za-z0-9_-]", "_", st.session_state["site_name"].strip()) or "site"
             st.download_button(
                 label="Download PDF Report",
                 data=st.session_state["latest_pdf_bytes"],
-                file_name=f"gpr_safety_report_{st.session_state['site_name'].replace(' ', '_')}.pdf",
+                file_name=f"gpr_safety_report_{safe_site}.pdf",
                 mime="application/pdf",
                 width="stretch",
             )

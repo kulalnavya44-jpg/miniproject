@@ -7,6 +7,7 @@ from collections import Counter
 from datetime import datetime
 from pathlib import Path
 from typing import Any
+from xml.sax.saxutils import escape as xml_escape
 
 import numpy as np
 import pandas as pd
@@ -131,7 +132,8 @@ def generate_pdf_report(
     )
 
     elements: list[Any] = []
-    project_title = str(scan_info.get("project_title") or DEFAULT_PROJECT_TITLE)
+    project_title = xml_escape(str(scan_info.get("project_title") or DEFAULT_PROJECT_TITLE))
+    site_name_esc = xml_escape(str(scan_info.get("site_name", "Simulated GPR Site")))
 
     # Dark navy title banner
     banner_table = Table(
@@ -139,7 +141,7 @@ def generate_pdf_report(
             [Paragraph(project_title, header_title_style)],
             [
                 Paragraph(
-                    f"Inspection Report · Site: {scan_info.get('site_name', 'Simulated GPR Site')} "
+                    f"Inspection Report · Site: {site_name_esc} "
                     f"· Generated {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}",
                     header_sub_style,
                 )
@@ -216,11 +218,13 @@ def generate_pdf_report(
     elements.append(Spacer(1, 10))
 
     # Mandatory On-Site Verification Notice
-    verif_text = str(
-        safety_assessment.get(
-            "verification_warning",
-            "MANDATORY ON-SITE VERIFICATION: Professional utility locating and physical "
-            "hand-potholing verification are required before any mechanical excavation.",
+    verif_text = xml_escape(
+        str(
+            safety_assessment.get(
+                "verification_warning",
+                "MANDATORY ON-SITE VERIFICATION: Professional utility locating and physical "
+                "hand-potholing verification are required before any mechanical excavation.",
+            )
         )
     )
     warn_box = Table([[Paragraph(f"<b>SAFETY NOTICE:</b> {verif_text}", warning_style)]], colWidths=[7.25 * inch])
