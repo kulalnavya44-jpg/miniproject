@@ -1,0 +1,35 @@
+# Virtual environments
+venv/
+.venv/
+env/
+
+# Python cache & build artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+dist/
+build/
+
+# Environment variables & secrets
+.env
+.streamlit/secrets.toml
+
+# Local databases & generated outputs
+*.db
+*.sqlite
+*.sqlite3
+outputs/*
+
+# Model weights (large binary files)
+models/*.pt
+models/*.pth
+models/*.onnx
+models/*.h5
+models/*.pkl
+
+# IDE & OS files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
