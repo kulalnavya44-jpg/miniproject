@@ -1,34 +1,63 @@
+# ==============================================================================
+# .gitignore — AI-Based Underground Utility Detection & Excavation Safety
+# Keeps source code, requirements.txt, README.md, .streamlit/config.toml,
+# and safe sample_data/ images tracked for GitHub.
+# ==============================================================================
+
 # Virtual environments
 venv/
 .venv/
 env/
+ENV/
 
-# Python cache & build artifacts
+# Python bytecode, caches & packaging artifacts
 __pycache__/
 *.py[cod]
+*.pyc
 *$py.class
 *.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
 dist/
 build/
 
-# Environment variables & secrets
+# Environment variables & Streamlit secrets (keep .streamlit/config.toml)
 .env
+.env.*
 .streamlit/secrets.toml
 
-# Local databases & generated outputs
+# Temporary outputs & generated inspection artifacts
+outputs/*
+!outputs/.gitkeep
+*.log
+*.tmp
+*.bak
+
+# Local SQLite databases & journal files (may contain site/personal inspection data)
 *.db
+*.db-journal
+*.db-shm
+*.db-wal
 *.sqlite
 *.sqlite3
-outputs/*
 
-# Model weights (large binary files)
-models/*.pt
-models/*.pth
-models/*.onnx
-models/*.h5
-models/*.pkl
+# Large AI/ML model weights & Ultralytics training runs
+*.pt
+*.pth
+*.onnx
+*.safetensors
+*.engine
+*.tflite
+*.h5
+*.pkl
+*.joblib
+*.weights
+models/*
+!models/.gitkeep
+runs/
 
-# IDE & OS files
+# IDE & OS metadata
 .vscode/
 .idea/
 .DS_Store
