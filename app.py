@@ -205,6 +205,9 @@ def init_session_state() -> None:
         "safety_buffer_m": 0.5,
         "horizontal_buffer_m": 0.5,
         "safety_assessment": None,
+        "project_title": report.DEFAULT_PROJECT_TITLE,
+        "latest_pdf_bytes": None,
+        "latest_pdf_path": None,
     }
     for key, value in defaults.items():
         if key not in st.session_state:
@@ -270,6 +273,8 @@ def _set_active_scan(
     st.session_state["utilities_with_depth"] = []
     st.session_state["depth_summary"] = None
     st.session_state["safety_assessment"] = None
+    st.session_state["latest_pdf_bytes"] = None
+    st.session_state["latest_pdf_path"] = None
 
 
 def load_demo_scan_into_state(num_utilities: int = 3, seed: int = 42) -> None:
@@ -1279,6 +1284,8 @@ def render_safety_page() -> None:
                 st.session_state["safety_buffer_m"] = float(vert_buffer_m)
                 st.session_state["horizontal_buffer_m"] = float(horiz_buffer_m)
                 st.session_state["safety_assessment"] = result
+                st.session_state["latest_pdf_bytes"] = None
+                st.session_state["latest_pdf_path"] = None
             except ValueError as exc:
                 st.error(f"Invalid excavation area input: {exc}")
 
@@ -1294,6 +1301,8 @@ def render_safety_page() -> None:
                     planned_excavation_m=float(planned_depth),
                     utilities=utilities,
                     safety_assessment=st.session_state["safety_assessment"],
+                    saved_scan_path=str(st.session_state.get("saved_scan_path") or ""),
+                    detector_backend=str(st.session_state.get("detector_backend") or "Not specified"),
                 )
                 st.success(f"Saved inspection run #{row_id} to SQLite database.")
 
@@ -1339,15 +1348,37 @@ def render_safety_page() -> None:
 
 
 def render_history_page() -> None:
-    """Browse and manage historical inspection logs stored via database.py."""
+    """Browse, inspect, filter, and delete saved scan records stored in SQLite via database.py."""
     render_page_header(
-        "Audit Trail · Database Logs",
+        "Audit Trail · SQLite Database",
         "Inspection History & Saved Scans",
-        "Review past GPR surveys, utility counts, minimum burial depths, and excavation risk outcomes.",
+        "View previous GPR scans, utility categories, estimated depths, safety status, and delete selected records.",
     )
-    scans = database.get_all_scans()
+
+    stats = database.get_dashboard_stats()
+    render_stat_cards(
+        [
+            ("Saved Scans", str(stats["total_scans"]), "Stored in SQLite"),
+            ("Logged Utilities", str(stats["total_utilities"]), "Across all scans"),
+            ("High Risk Scans", str(stats["critical_alerts"]), "Immediate conflict flagged"),
+            ("Caution Scans", str(stats["caution_alerts"]), "Safety buffer overlap"),
+        ]
+    )
+
+    filter_col, _ = st.columns([1.0, 2.0])
+    with filter_col:
+        risk_filter = st.selectbox(
+            "Filter by Safety Status",
+            options=["All", "HIGH RISK", "CAUTION", "NO DETECTED CONFLICT"],
+            index=0,
+        )
+
+    scans = database.get_all_scans(risk_filter=risk_filter)
     if not scans:
-        st.info("No saved scan records found yet. Save an evaluation from **Excavation Safety**.")
+        st.info(
+            "No saved scan records match the current filter. Complete an assessment in "
+            "**Excavation Safety** and click **Save Inspection Run to History**."
+        )
         return
 
     summary_df = pd.DataFrame(
@@ -1357,39 +1388,99 @@ def render_history_page() -> None:
                 "Timestamp": s["timestamp"],
                 "Site": s["site_name"],
                 "Scan File": s["scan_name"],
-                "Soil": s["soil_type"],
+                "Utility Categories": s.get("utility_categories") or "N/A",
                 "Utilities": s["utilities_count"],
                 "Min Depth (m)": s["min_depth_m"],
+                "Max Depth (m)": s.get("max_depth_m"),
                 "Planned Dig (m)": s["planned_excavation_m"],
-                "Risk Level": s["risk_level"],
+                "Calibration": s.get("calibration_status", "Unknown"),
+                "Safety Status": s["risk_level"],
             }
             for s in scans
         ]
     )
     st.dataframe(summary_df, width="stretch", hide_index=True)
 
-    col1, col2 = st.columns([1, 1])
-    with col1:
-        delete_id = st.selectbox("Select Record ID to Delete", [s["id"] for s in scans])
-        if st.button("Delete Selected Record", width="stretch"):
-            database.delete_scan_record(int(delete_id))
-            st.success(f"Deleted scan record #{delete_id}.")
+    st.markdown("---")
+    inspect_col, manage_col = st.columns([1.45, 1.0], gap="large")
+
+    with inspect_col:
+        st.subheader("Inspect Previous Scan Record")
+        scan_options = {
+            s["id"]: f"#{s['id']} · {s['site_name']} ({s['timestamp']}) — {s['risk_level']}"
+            for s in scans
+        }
+        selected_id = st.selectbox(
+            "Select Scan Record to Inspect",
+            options=list(scan_options.keys()),
+            format_func=lambda sid: scan_options[sid],
+        )
+        record = database.get_scan_by_id(int(selected_id))
+        if record:
+            st.markdown(
+                f"**Safety Status:** {render_risk_badge(record['risk_level'])}",
+                unsafe_allow_html=True,
+            )
+            st.caption(
+                f"Scan: `{record['scan_name']}` | Soil: {record['soil_type']} (εr={record['dielectric_constant']}) | "
+                f"Detector: {record.get('detector_backend', 'N/A')} | "
+                f"Calibration: {record.get('calibration_status', 'N/A')}"
+            )
+            if record.get("saved_scan_path"):
+                st.caption(f"Archived Scan File: `{record['saved_scan_path']}`")
+
+            utility_rows = record.get("utility_rows") or []
+            if utility_rows:
+                detail_df = pd.DataFrame(
+                    [
+                        {
+                            "Utility ID": u["utility_code"],
+                            "Category": u["utility_category"],
+                            "Confidence": f"{float(u['confidence']):.0%}",
+                            "Horizontal X (m)": round(float(u["horizontal_x_m"]), 2),
+                            "Est. Depth (m)": round(float(u["estimated_depth_m"]), 2),
+                            "Safety Status": u["safety_status"],
+                            "Mode": "Simulated" if u["is_simulated"] else "Trained YOLO",
+                            "Calibration": "Calibrated" if u["is_calibrated"] else "Illustrative",
+                        }
+                        for u in utility_rows
+                    ]
+                )
+                st.dataframe(detail_df, width="stretch", hide_index=True)
+            else:
+                st.info("No individual utility detections were recorded for this scan.")
+
+    with manage_col:
+        st.subheader("Manage & Delete Records")
+        selected_delete_ids = st.multiselect(
+            "Select Scan Record(s) to Delete",
+            options=[s["id"] for s in scans],
+            format_func=lambda sid: f"#{sid} · {next(s['site_name'] for s in scans if s['id'] == sid)}",
+        )
+        if st.button(
+            "Delete Selected Record(s)",
+            type="primary",
+            width="stretch",
+            disabled=len(selected_delete_ids) == 0,
+        ):
+            deleted = database.delete_scan_records(selected_delete_ids)
+            st.success(f"Deleted {deleted} scan record(s) from SQLite history.")
             st.rerun()
-    with col2:
-        st.write("")
-        st.write("")
-        if st.button("Clear All History", width="stretch"):
+
+        st.markdown("")
+        confirm_clear = st.checkbox("Confirm clear all scan history")
+        if st.button("Clear All History", width="stretch", disabled=not confirm_clear):
             database.clear_history()
-            st.warning("Cleared all inspection history.")
+            st.warning("Cleared all inspection history from SQLite.")
             st.rerun()
 
 
 def render_reports_page() -> None:
-    """Generate downloadable PDF and CSV engineering deliverables via report.py."""
+    """Generate downloadable ReportLab PDF and CSV engineering deliverables via report.py."""
     render_page_header(
         "Deliverables · Engineering Documentation",
         "Inspection & Safety Report Generator",
-        "Export formatted PDF safety inspection reports and CSV utility coordinate schedules.",
+        "Generate and download ReportLab PDF reports with GPR scan images, processed images, utility categories, confidence scores, depths, positions, and excavation safety status.",
     )
     utilities = st.session_state["utilities_with_depth"]
     assessment = st.session_state["safety_assessment"]
@@ -1400,43 +1491,71 @@ def render_reports_page() -> None:
         )
         return
 
-    scan_info = {
-        "site_name": st.session_state["site_name"],
-        "scan_name": st.session_state["scan_name"],
-        "soil_type": st.session_state["soil_type"],
-        "dielectric_constant": st.session_state["dielectric_constant"],
-    }
-
-    col1, col2 = st.columns(2, gap="large")
+    col1, col2 = st.columns([1.25, 1.0], gap="large")
     with col1:
-        st.subheader("PDF Engineering Report")
-        st.write(
-            "Generates a structured inspection summary with site parameters, risk status, "
-            "and detected utility clearance table saved to `outputs/`."
+        st.subheader("PDF Engineering Report (ReportLab)")
+        project_title = st.text_input(
+            "Report Project Title",
+            value=str(st.session_state.get("project_title") or report.DEFAULT_PROJECT_TITLE),
         )
+        st.session_state["project_title"] = project_title
+
+        include_annotated = st.checkbox(
+            "Include AI Detection Overlay Image",
+            value=st.session_state.get("annotated_image") is not None,
+            disabled=st.session_state.get("annotated_image") is None,
+        )
+
+        scan_info = {
+            "project_title": project_title,
+            "site_name": st.session_state["site_name"],
+            "scan_name": st.session_state["scan_name"],
+            "soil_type": st.session_state["soil_type"],
+            "dielectric_constant": st.session_state["dielectric_constant"],
+            "detector_backend": st.session_state.get("detector_backend", "Not specified"),
+        }
+
+        raw_ok = st.session_state.get("raw_image") is not None
+        proc_ok = st.session_state.get("processed_image") is not None
+        st.caption(
+            f"Included Sections: Project Title · Original GPR Scan ({'Yes' if raw_ok else 'Missing'}) · "
+            f"Processed Image ({'Yes' if proc_ok else 'Not run'}) · "
+            f"{len(utilities)} Utility Records · Safety Status ({assessment['overall_risk']})"
+        )
+
         if st.button("Generate PDF Report", type="primary", width="stretch"):
-            pdf_bytes, saved_path = report.generate_pdf_report(
-                scan_info=scan_info,
-                utilities=utilities,
-                safety_assessment=assessment,
-                output_dir="outputs",
-            )
-            st.session_state["latest_pdf_bytes"] = pdf_bytes
-            st.session_state["latest_pdf_path"] = saved_path
-            st.success(f"Report saved to `{saved_path}`.")
+            try:
+                pdf_bytes, saved_path = report.generate_pdf_report(
+                    scan_info=scan_info,
+                    utilities=utilities,
+                    safety_assessment=assessment,
+                    raw_image=st.session_state.get("raw_image"),
+                    processed_image=st.session_state.get("processed_image"),
+                    annotated_image=(
+                        st.session_state.get("annotated_image") if include_annotated else None
+                    ),
+                    output_dir="outputs",
+                )
+                st.session_state["latest_pdf_bytes"] = pdf_bytes
+                st.session_state["latest_pdf_path"] = saved_path
+                st.success(f"PDF report generated and saved to `{saved_path}`.")
+            except Exception as exc:
+                st.error(f"Failed to build PDF report: {exc}")
 
         if st.session_state.get("latest_pdf_bytes"):
             st.download_button(
                 label="Download PDF Report",
                 data=st.session_state["latest_pdf_bytes"],
-                file_name="gpr_excavation_safety_report.pdf",
+                file_name=f"gpr_safety_report_{st.session_state['site_name'].replace(' ', '_')}.pdf",
                 mime="application/pdf",
                 width="stretch",
             )
+            if st.session_state.get("latest_pdf_path"):
+                st.caption(f"Archived copy: `{st.session_state['latest_pdf_path']}`")
 
     with col2:
-        st.subheader("CSV Utility Coordinates Export")
-        st.write("Download raw detected utility coordinates, depths, and confidence scores.")
+        st.subheader("CSV Utility Schedule & Summary")
+        st.write("Download raw detected utility categories, confidence scores, coordinates, and depths.")
         csv_bytes = report.generate_csv_report(utilities)
         st.download_button(
             label="Download Utility CSV",
@@ -1445,6 +1564,19 @@ def render_reports_page() -> None:
             mime="text/csv",
             width="stretch",
         )
+
+        st.markdown("#### Report Preview Summary")
+        preview_rows = [
+            {
+                "ID": u["id"],
+                "Category": u["label"],
+                "Confidence": f"{float(u['confidence']):.0%}",
+                "Position X (m)": u.get("horizontal_display", f"{u['x_m']:.2f} m"),
+                "Est. Depth (m)": u.get("depth_display", f"{u['depth_m']:.2f} m"),
+            }
+            for u in utilities
+        ]
+        st.dataframe(pd.DataFrame(preview_rows), width="stretch", hide_index=True)
 
 
 def main() -> None:
